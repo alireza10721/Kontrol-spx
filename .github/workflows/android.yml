@@ -28,27 +28,63 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Find and Build Project
+      - name: Extract ZIP and Find Project
+        shell: bash
         run: |
-          PROJECT_DIR=$(find . -name settings.gradle -type f | head -n 1 | xargs dirname)
+          set -e
 
-          if [ -z "$PROJECT_DIR" ] || [ "$PROJECT_DIR" = "." ]; then
-            if [ -f settings.gradle ]; then
-              PROJECT_DIR="."
-            else
-              echo "ERROR: settings.gradle not found!"
+          PROJECT_DIR=$(find . -type f \( \
+            -name settings.gradle -o \
+            -name settings.gradle.kts \
+          \) -not -path './.git/*' -print -quit)
+
+          if [ -z "$PROJECT_DIR" ]; then
+            mkdir -p _spx_extract
+
+            FOUND_ZIP=false
+
+            while IFS= read -r ZIP_FILE; do
+              echo "Extracting: $ZIP_FILE"
+              unzip -oq "$ZIP_FILE" -d _spx_extract
+              FOUND_ZIP=true
+            done < <(find . -maxdepth 2 -type f -name '*.zip')
+
+            if [ "$FOUND_ZIP" = false ]; then
+              echo "No ZIP project found!"
               exit 1
             fi
+
+            PROJECT_DIR=$(find _spx_extract -type f \( \
+              -name settings.gradle -o \
+              -name settings.gradle.kts \
+            \) -print -quit)
           fi
 
-          echo "Project directory: $PROJECT_DIR"
+          if [ -z "$PROJECT_DIR" ]; then
+            echo "Gradle settings file not found inside ZIP!"
+            exit 1
+          fi
+
+          PROJECT_DIR=$(dirname "$PROJECT_DIR")
+
+          echo "Project found at: $PROJECT_DIR"
+
           cd "$PROJECT_DIR"
 
           gradle --no-daemon clean assembleDebug
+
+          APK=$(find app/build/outputs/apk/debug \
+            -name '*.apk' -type f -print -quit)
+
+          if [ -z "$APK" ]; then
+            echo "APK was not generated!"
+            exit 1
+          fi
+
+          cp "$APK" "$GITHUB_WORKSPACE/SPX402.apk"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: SPX402-Remote-APK
-          path: '**/app/build/outputs/apk/debug/app-debug.apk'
-          if-no-files-found: error
+          path: SPX402.apk
