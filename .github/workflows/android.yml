@@ -28,63 +28,89 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Extract ZIP and Find Project
+      - name: Extract Project
         shell: bash
         run: |
           set -e
 
-          PROJECT_DIR=$(find . -type f \( \
+          mkdir -p _spx_extract
+
+          PROJECT_FILE=$(find . -type f \( \
             -name settings.gradle -o \
             -name settings.gradle.kts \
           \) -not -path './.git/*' -print -quit)
 
-          if [ -z "$PROJECT_DIR" ]; then
-            mkdir -p _spx_extract
+          if [ -z "$PROJECT_FILE" ]; then
+            ZIP_FILE=$(find . -maxdepth 2 -type f -name '*.zip' -print -quit)
 
-            FOUND_ZIP=false
-
-            while IFS= read -r ZIP_FILE; do
-              echo "Extracting: $ZIP_FILE"
-              unzip -oq "$ZIP_FILE" -d _spx_extract
-              FOUND_ZIP=true
-            done < <(find . -maxdepth 2 -type f -name '*.zip')
-
-            if [ "$FOUND_ZIP" = false ]; then
-              echo "No ZIP project found!"
+            if [ -z "$ZIP_FILE" ]; then
+              echo "Project ZIP not found"
               exit 1
             fi
 
-            PROJECT_DIR=$(find _spx_extract -type f \( \
+            unzip -oq "$ZIP_FILE" -d _spx_extract
+
+            PROJECT_FILE=$(find _spx_extract -type f \( \
               -name settings.gradle -o \
               -name settings.gradle.kts \
             \) -print -quit)
           fi
 
-          if [ -z "$PROJECT_DIR" ]; then
-            echo "Gradle settings file not found inside ZIP!"
+          if [ -z "$PROJECT_FILE" ]; then
+            echo "Gradle project not found"
             exit 1
           fi
 
-          PROJECT_DIR=$(dirname "$PROJECT_DIR")
+          PROJECT_DIR=$(dirname "$PROJECT_FILE")
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
-          echo "Project found at: $PROJECT_DIR"
+          echo "Project found: $PROJECT_DIR"
 
+      - name: Fix Kotlin JVM Target
+        shell: bash
+        run: |
+          python3 - "$PROJECT_DIR" <<'PY'
+          import pathlib
+          import re
+          import sys
+
+          root = pathlib.Path(sys.argv[1])
+          changed = 0
+
+          for file in root.rglob("*"):
+              if file.suffix not in (".gradle", ".kts"):
+                  continue
+
+              content = file.read_text()
+
+              new = re.sub(
+                  r'(jvmTarget\s*=\s*["\'])1\.8(["\'])',
+                  r'\g<1>17\2',
+                  content
+              )
+
+              new = re.sub(
+                  r'jvmTarget\.set\(JvmTarget\.JVM_1_8\)',
+                  'jvmTarget.set(JvmTarget.JVM_17)',
+                  new
+              )
+
+              if new != content:
+                  file.write_text(new)
+                  changed += 1
+                  print("Fixed:", file)
+
+          print("Gradle files fixed:", changed)
+          PY
+
+      - name: Build APK
+        run: |
           cd "$PROJECT_DIR"
-
           gradle --no-daemon clean assembleDebug
-
-          APK=$(find app/build/outputs/apk/debug \
-            -name '*.apk' -type f -print -quit)
-
-          if [ -z "$APK" ]; then
-            echo "APK was not generated!"
-            exit 1
-          fi
-
-          cp "$APK" "$GITHUB_WORKSPACE/SPX402.apk"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: SPX402-Remote-APK
-          path: SPX402.apk
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
