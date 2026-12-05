@@ -24,8 +24,6 @@ jobs:
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
-        with:
-          packages: 'platform-tools platforms;android-34 build-tools;34.0.0'
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -46,18 +44,13 @@ jobs:
 
           if [ -z "$PROJECT_FILE" ]; then
             ZIP_FILE=$(find . -maxdepth 2 -type f -name '*.zip' -print -quit)
-
             if [ -z "$ZIP_FILE" ]; then
               echo "ERROR: Project ZIP not found"
               exit 1
             fi
-
             echo "Extracting $ZIP_FILE"
             unzip -oq "$ZIP_FILE" -d _spx_extract
-
-            PROJECT_FILE=$(find _spx_extract -type f \( \
-              -name settings.gradle -o -name settings.gradle.kts \
-            \) -print -quit)
+            PROJECT_FILE=$(find _spx_extract -type f \( -name settings.gradle -o -name settings.gradle.kts \) -print -quit)
           fi
 
           if [ -z "$PROJECT_FILE" ]; then
@@ -68,45 +61,11 @@ jobs:
           PROJECT_DIR=$(dirname "$PROJECT_FILE")
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
           echo "Project found: $PROJECT_DIR"
-
-      - name: Fix Java Compatibility
-        shell: bash
-        run: |
-          set -e
-          python3 - "$PROJECT_DIR" <<'PY'
-          import pathlib, re, sys
-          root = pathlib.Path(sys.argv[1])
-          app = root / "app"
-          if not app.exists():
-              raise SystemExit("ERROR: app directory not found")
-          build = app / "build.gradle"
-          if not build.exists():
-              build = app / "build.gradle.kts"
-          if not build.exists():
-              raise SystemExit("ERROR: app build.gradle not found")
-          content = build.read_text()
-          content = re.sub(r'JavaVersion\.VERSION_1_8', 'JavaVersion.VERSION_17', content)
-          content = re.sub(r'JavaVersion\.VERSION_8\b', 'JavaVersion.VERSION_17', content)
-          content = re.sub(r'jvmTarget\s*=\s*["\']1\.8["\']', 'jvmTarget = "17"', content)
-          override = '''
-          // SPX402 Java compatibility
-          android {
-              compileOptions {
-                  sourceCompatibility JavaVersion.VERSION_17
-                  targetCompatibility JavaVersion.VERSION_17
-              }
-          }
-          '''
-          if "SPX402 Java compatibility" not in content:
-              content += override
-          build.write_text(content)
-          print("Updated:", build)
-          PY
+          ls -la "$PROJECT_DIR"
 
       - name: Create local.properties
         run: |
           echo "sdk.dir=$ANDROID_SDK_ROOT" > "$PROJECT_DIR/local.properties"
-          echo "Created local.properties"
           cat "$PROJECT_DIR/local.properties"
 
       - name: Build APK
@@ -114,17 +73,15 @@ jobs:
         run: |
           set -e
           cd "$PROJECT_DIR"
-          gradle --no-daemon clean assembleDebug
+          gradle --no-daemon --stacktrace clean assembleDebug
 
-          APK=$(find app/build/outputs/apk/debug -type f -name '*.apk' -print -quit)
+          APK=$(find app/build/outputs/apk -type f -name '*.apk' | head -1)
           if [ -z "$APK" ]; then
             echo "ERROR: APK not generated"
-            find app/build -type f -name '*.apk' || true
+            find app/build -type f | head -50 || true
             exit 1
           fi
-
           cp "$APK" "$GITHUB_WORKSPACE/SPX402.apk"
-          echo "APK successfully generated: $APK"
           ls -lh "$GITHUB_WORKSPACE/SPX402.apk"
 
       - name: Upload APK
