@@ -1,179 +1,29 @@
+=== راهنمای انتشار روی GitHub Pages (جت‌هاب) ===
 
-name: Build SPX 402 Remote APK
+۱. یک مخزن (Repository) جدید در GitHub بسازید (Public).
+۲. تمام محتویات این ZIP را در ریشهٔ مخزن آپلود و Extract کنید.
+   (فایل‌های index.html ، manifest.webmanifest ، sw.js ، پوشه assets و icons باید در ریشه باشند)
 
-on:
-  workflow_dispatch:
-  push:
-    branches: [ main, master ]
+۳. مسیر زیر را ایجاد کنید (اگر وجود ندارد):
+   .github/workflows/deploy.yml
 
-permissions:
-  contents: read
+۴. محتوای فایل deploy.yml موجود در همین ZIP را عیناً داخل آن قرار دهید.
 
-jobs:
-  build:
-    runs-on: ubuntu-latest
+۵. به Settings > Pages بروید و Source را روی «GitHub Actions» تنظیم کنید.
 
-    steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v4
+۶. به تب Actions بروید و workflow با نام Deploy Adhkar Adhan PWA را اجرا کنید (یا صبر کنید تا خودکار اجرا شود).
 
-      - name: Setup Java 17
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
+۷. پس از اتمام، لینک GitHub Pages را با HTTPS در مرورگر Chrome یا Edge باز کنید.
+۸. از منوی مرورگر گزینه «Install app» یا «Add to Home screen» را انتخاب کنید.
 
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.9'
+---
 
-      - name: Extract Project
-        shell: bash
-        run: |
-          set -e
+فایل صوتی اذان (رحیم مؤذن‌زاده اردبیلی) در مسیر:
+assets/adhan.mp3
+قرار دارد و توسط Service Worker برای استفادهٔ کاملاً آفلاین کش می‌شود.
 
-          mkdir -p _spx_extract
-
-          PROJECT_FILE=$(find . \
-            -path './.git' -prune -o \
-            -path './_spx_extract' -prune -o \
-            -type f \( -name settings.gradle -o -name settings.gradle.kts \) \
-            -print -quit)
-
-          if [ -z "$PROJECT_FILE" ]; then
-            ZIP_FILE=$(find . -maxdepth 2 \
-              -type f -name '*.zip' -print -quit)
-
-            if [ -z "$ZIP_FILE" ]; then
-              echo "ERROR: Project ZIP not found"
-              exit 1
-            fi
-
-            echo "Extracting $ZIP_FILE"
-            unzip -oq "$ZIP_FILE" -d _spx_extract
-
-            PROJECT_FILE=$(find _spx_extract -type f \( \
-              -name settings.gradle -o \
-              -name settings.gradle.kts \
-            \) -print -quit)
-          fi
-
-          if [ -z "$PROJECT_FILE" ]; then
-            echo "ERROR: Gradle project not found"
-            exit 1
-          fi
-
-          PROJECT_DIR=$(dirname "$PROJECT_FILE")
-
-          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-
-          echo "Project found: $PROJECT_DIR"
-
-      - name: Fix Java and Kotlin Compatibility
-        shell: bash
-        run: |
-          set -e
-
-          python3 - "$PROJECT_DIR" <<'PY'
-          import pathlib
-          import re
-          import sys
-
-          root = pathlib.Path(sys.argv[1])
-          app = root / "app"
-
-          if not app.exists():
-              raise SystemExit("ERROR: app directory not found")
-
-          build = app / "build.gradle"
-
-          if not build.exists():
-              build = app / "build.gradle.kts"
-
-          if not build.exists():
-              raise SystemExit("ERROR: app build.gradle not found")
-
-          content = build.read_text()
-
-          replacements = [
-              (r'JavaVersion\.VERSION_1_8',
-               'JavaVersion.VERSION_17'),
-              (r'JavaVersion\.VERSION_8\b',
-               'JavaVersion.VERSION_17'),
-              (r'JavaVersion\.VERSION_1_7',
-               'JavaVersion.VERSION_17'),
-              (r'jvmTarget\s*=\s*["\']1\.8["\']',
-               'jvmTarget = "17"'),
-              (r'jvmTarget\s*=\s*["\']1\.7["\']',
-               'jvmTarget = "17"'),
-              (r'JvmTarget\.JVM_1_8',
-               'JvmTarget.JVM_17'),
-          ]
-
-          for pattern, replacement in replacements:
-              content = re.sub(pattern, replacement, content)
-
-          override = '''
-
-          // SPX402 Java and Kotlin compatibility
-          android {
-              compileOptions {
-                  sourceCompatibility = JavaVersion.VERSION_17
-                  targetCompatibility = JavaVersion.VERSION_17
-              }
-
-              kotlinOptions {
-                  jvmTarget = "17"
-              }
-          }
-          '''
-
-          if "SPX402 Java and Kotlin compatibility" not in content:
-              content += override
-
-          build.write_text(content)
-
-          print("Updated:", build)
-          print("Java target: 17")
-          print("Kotlin target: 17")
-          PY
-
-      - name: Verify Configuration
-        run: |
-          echo "Java version:"
-          java -version
-
-          echo "Project directory:"
-          echo "$PROJECT_DIR"
-
-          echo "Application Gradle file:"
-          ls -l "$PROJECT_DIR/app/build.gradle" \
-            "$PROJECT_DIR/app/build.gradle.kts" 2>/dev/null || true
-
-      - name: Build APK
-        shell: bash
-        run: |
-          set -e
-          cd "$PROJECT_DIR"
-
-          gradle --no-daemon clean assembleDebug
-
-          APK=$(find app/build/outputs/apk/debug \
-            -type f -name '*.apk' -print -quit)
-
-          if [ -z "$APK" ]; then
-            echo "ERROR: APK not generated"
-            exit 1
-          fi
-
-          cp "$APK" "$GITHUB_WORKSPACE/SPX402.apk"
-
-          echo "APK successfully generated"
-
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: SPX402-Remote-APK
-          path: SPX402.apk
-          if-no-files-found: error
+برای ساخت APK واقعی اندروید می‌توانید از ابزارهایی مثل:
+- PWA Builder (pwabuilder.com)
+- Bubblewrap / TWA
+- یا سایت‌های تبدیل PWA به APK
+استفاده کنید و آدرس GitHub Pages خود را به آن‌ها بدهید.
