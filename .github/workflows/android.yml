@@ -22,6 +22,11 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-34 build-tools;34.0.0'
+
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
@@ -31,7 +36,6 @@ jobs:
         shell: bash
         run: |
           set -e
-
           mkdir -p _spx_extract
 
           PROJECT_FILE=$(find . \
@@ -41,8 +45,7 @@ jobs:
             -print -quit)
 
           if [ -z "$PROJECT_FILE" ]; then
-            ZIP_FILE=$(find . -maxdepth 2 \
-              -type f -name '*.zip' -print -quit)
+            ZIP_FILE=$(find . -maxdepth 2 -type f -name '*.zip' -print -quit)
 
             if [ -z "$ZIP_FILE" ]; then
               echo "ERROR: Project ZIP not found"
@@ -53,8 +56,7 @@ jobs:
             unzip -oq "$ZIP_FILE" -d _spx_extract
 
             PROJECT_FILE=$(find _spx_extract -type f \( \
-              -name settings.gradle -o \
-              -name settings.gradle.kts \
+              -name settings.gradle -o -name settings.gradle.kts \
             \) -print -quit)
           fi
 
@@ -64,111 +66,66 @@ jobs:
           fi
 
           PROJECT_DIR=$(dirname "$PROJECT_FILE")
-
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-
           echo "Project found: $PROJECT_DIR"
 
-      - name: Fix Java and Kotlin Compatibility
+      - name: Fix Java Compatibility
         shell: bash
         run: |
           set -e
-
           python3 - "$PROJECT_DIR" <<'PY'
-          import pathlib
-          import re
-          import sys
-
+          import pathlib, re, sys
           root = pathlib.Path(sys.argv[1])
           app = root / "app"
-
           if not app.exists():
               raise SystemExit("ERROR: app directory not found")
-
           build = app / "build.gradle"
-
           if not build.exists():
               build = app / "build.gradle.kts"
-
           if not build.exists():
               raise SystemExit("ERROR: app build.gradle not found")
-
           content = build.read_text()
-
-          replacements = [
-              (r'JavaVersion\.VERSION_1_8',
-               'JavaVersion.VERSION_17'),
-              (r'JavaVersion\.VERSION_8\b',
-               'JavaVersion.VERSION_17'),
-              (r'JavaVersion\.VERSION_1_7',
-               'JavaVersion.VERSION_17'),
-              (r'jvmTarget\s*=\s*["\']1\.8["\']',
-               'jvmTarget = "17"'),
-              (r'jvmTarget\s*=\s*["\']1\.7["\']',
-               'jvmTarget = "17"'),
-              (r'JvmTarget\.JVM_1_8',
-               'JvmTarget.JVM_17'),
-          ]
-
-          for pattern, replacement in replacements:
-              content = re.sub(pattern, replacement, content)
-
+          content = re.sub(r'JavaVersion\.VERSION_1_8', 'JavaVersion.VERSION_17', content)
+          content = re.sub(r'JavaVersion\.VERSION_8\b', 'JavaVersion.VERSION_17', content)
+          content = re.sub(r'jvmTarget\s*=\s*["\']1\.8["\']', 'jvmTarget = "17"', content)
           override = '''
-
-          // SPX402 Java and Kotlin compatibility
+          // SPX402 Java compatibility
           android {
               compileOptions {
-                  sourceCompatibility = JavaVersion.VERSION_17
-                  targetCompatibility = JavaVersion.VERSION_17
-              }
-
-              kotlinOptions {
-                  jvmTarget = "17"
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
               }
           }
           '''
-
-          if "SPX402 Java and Kotlin compatibility" not in content:
+          if "SPX402 Java compatibility" not in content:
               content += override
-
           build.write_text(content)
-
           print("Updated:", build)
-          print("Java target: 17")
-          print("Kotlin target: 17")
           PY
 
-      - name: Verify Configuration
+      - name: Create local.properties
         run: |
-          echo "Java version:"
-          java -version
-
-          echo "Project directory:"
-          echo "$PROJECT_DIR"
-
-          echo "Application Gradle file:"
-          ls -l "$PROJECT_DIR/app/build.gradle" \
-            "$PROJECT_DIR/app/build.gradle.kts" 2>/dev/null || true
+          echo "sdk.dir=$ANDROID_SDK_ROOT" > "$PROJECT_DIR/local.properties"
+          echo "Created local.properties"
+          cat "$PROJECT_DIR/local.properties"
 
       - name: Build APK
         shell: bash
         run: |
           set -e
           cd "$PROJECT_DIR"
-
           gradle --no-daemon clean assembleDebug
 
-          APK=$(find app/build/outputs/apk/debug \
-            -type f -name '*.apk' -print -quit)
-
+          APK=$(find app/build/outputs/apk/debug -type f -name '*.apk' -print -quit)
           if [ -z "$APK" ]; then
             echo "ERROR: APK not generated"
+            find app/build -type f -name '*.apk' || true
             exit 1
           fi
 
           cp "$APK" "$GITHUB_WORKSPACE/SPX402.apk"
-
-          echo "APK successfully generated"
+          echo "APK successfully generated: $APK"
+          ls -lh "$GITHUB_WORKSPACE/SPX402.apk"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
